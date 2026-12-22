@@ -1,0 +1,71 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Lots Nearby</title>
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.css">
+<style>
+*{box-sizing:border-box}body{margin:0;height:100dvh;font:15px Overpass,sans-serif;color:#17232e;display:grid;grid-template:auto 1fr/25% 1fr}
+header{grid-column:1/-1;display:flex;gap:8px;padding:10px;background:#fff;border-bottom:3px solid #17232e;position:relative;z-index:1000}
+input,select,button{font:inherit;padding:8px 10px;border:1px solid #c5ced6;border-radius:6px;background:#fff}
+#q{flex:1;min-width:0}#sug{position:absolute;top:52px;left:10px;right:10px;background:#fff;box-shadow:0 8px 20px #0003}
+#sug button,.row{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid #e3e8ec;border-radius:0}
+aside{overflow:auto;background:#f4f6f8}#msg,#card{padding:10px}#map{min-height:0}
+.pin{display:grid;place-items:center;border-radius:5px;border:2px solid #fff;color:#fff;font-weight:800;box-shadow:0 1px 4px #0006}
+.available{background:#147a3d}.limited{background:#f2b600;color:#17232e!important}.full{background:#c62828}.unknown{background:#75808a}
+progress{width:100%}a.go{display:inline-block;padding:8px 14px;border-radius:6px;background:#17232e;color:#fff}
+@media(max-width:700px){body{grid-template:auto 1fr 38dvh/100%}aside{grid-row:3}}
+</style></head><body>
+<header><input id="q" placeholder="Search place or postal code" autocomplete="off" aria-label="Destination">
+<select id="radius" aria-label="Radius"><option value="500">500 m</option><option value="1000" selected>1 km</option><option value="2000">2 km</option><option value="5000">5 km</option></select>
+<button id="me">Locate me</button><div id="sug"></div></header>
+<aside><div id="msg" role="status">Search for a destination, or zoom in on the map.</div>
+<div style="padding:0 10px 8px"><select id="sort" aria-label="Sort"><option value="distance">Nearest</option><option value="available">Most lots</option><option value="occupancy">Lowest occupancy</option></select> <button id="refresh">Refresh</button></div>
+<div id="card"></div><div id="list"></div></aside><div id="map"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const map=L.map('map').setView([1.3521,103.8198],12);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors. Carpark data: HDB, data.gov.sg'}).addTo(map);
+const marks=L.markerClusterGroup({disableClusteringAtZoom:16}).addTo(map);
+let dest,destPin,near=[],selected,timer,seq=0,viewSeq=0;
+async function api(u){const r=await fetch(u);const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.detail||'Request failed');return j}
+const say=t=>$('msg').textContent=t;
+const when=c=>c.updated?new Date(c.updated).toLocaleString('en-SG',{timeZone:'Asia/Singapore'}):'no timestamp';
+const count=c=>c.available===null?'No availability data':`${c.available} of ${c.total} car lots free (${c.occupancy}% occupied)`;
+function open(c){selected=c.id;
+ const d=dest?Math.round(map.distance(dest,[c.lat,c.lng])):null;
+ $('card').innerHTML=`<h3>${esc(c.id)}: ${esc(c.address)}</h3><p>${count(c)}</p>`+
+ (c.total?`<progress max="100" value="${c.occupancy}"></progress><p>Occupied: ${c.occupied}</p>`:'')+
+ `<p>Status: ${c.status}<br>Data: ${c.data}, HDB<br>Updated: ${when(c)}${d===null?'':`<br>${d} m from destination (straight line)`}</p>
+ <a class="go" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${c.lat},${c.lng}">Get directions</a>`}
+async function loadView(){const n=++viewSeq;
+ if(map.getZoom()<14){marks.clearLayers();return}
+ const b=map.getBounds();
+ try{const rows=await api(`/api/carparks?south=${b.getSouth()}&west=${b.getWest()}&north=${b.getNorth()}&east=${b.getEast()}`);
+  if(n!==viewSeq)return;marks.clearLayers();
+  rows.forEach(c=>{marks.addLayer(L.marker([c.lat,c.lng],{title:`${c.id}: ${count(c)}`,icon:L.divIcon({className:`pin ${c.status}`,html:c.status==='unknown'?'?':c.available,iconSize:[34,26]})}).on('click',()=>open(c)));
+   if(c.id===selected)open(c)})
+ }catch(e){marks.clearLayers();say(e.message)}}
+function render(){const k=$('sort').value;
+ const val=c=>c.status==='unknown'&&k!=='distance'?Infinity:k==='available'?-c.available:c[k];
+ $('list').replaceChildren(...[...near].sort((a,b)=>val(a)-val(b)).map(c=>{const e=document.createElement('button');e.className='row';
+  e.innerHTML=`<b>${esc(c.address)}</b><br>${c.distance} m. ${count(c)}<br>${c.status}, ${c.data}, ${when(c)}`;
+  e.onclick=()=>{map.setView([c.lat,c.lng],17);open(c)};return e}))}
+async function loadNear(){if(!dest)return;const n=++seq;say('Loading carparks…');
+ try{const rows=await api(`/api/carparks/nearby?lat=${dest[0]}&lng=${dest[1]}&radius=${$('radius').value}`);
+  if(n!==seq)return;near=rows;render();say(rows.length?`${rows.length} HDB carparks nearby`:'No HDB carparks in this radius. Try a larger one.')
+ }catch(e){near=[];render();say(e.message)}}
+function go(p){dest=[p.lat,p.lng];$('sug').replaceChildren();destPin?.remove();destPin=L.circleMarker(dest,{radius:9}).addTo(map);map.setView(dest,16);loadNear()}
+$('q').oninput=()=>{clearTimeout(timer);const q=$('q').value.trim();if(q.length<2)return $('sug').replaceChildren();
+ timer=setTimeout(async()=>{try{const r=await api('/api/search?q='+encodeURIComponent(q));if(q!==$('q').value.trim())return;
+  $('sug').replaceChildren(...r.map(p=>{const e=document.createElement('button');e.textContent=`${p.name}, ${p.address}`;e.onclick=()=>{$('q').value=p.name;go(p)};return e}));
+  if(!r.length)say('No matching places.')}catch(e){say(e.message)}},350)};
+$('q').onkeydown=e=>{if(e.key==='Enter')$('sug').firstChild?.click()};
+$('radius').onchange=loadNear;$('sort').onchange=render;
+$('refresh').onclick=()=>{loadView();loadNear()};
+$('me').onclick=()=>navigator.geolocation?.getCurrentPosition(p=>go({lat:p.coords.latitude,lng:p.coords.longitude}),()=>say('Location permission was not granted.'));
+map.on('moveend',loadView);setInterval($('refresh').onclick,60000);
+</script></body></html>
